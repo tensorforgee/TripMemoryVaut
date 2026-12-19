@@ -83,6 +83,15 @@ All text is UTF-8. Every data file has an envelope with `entity`, `format_versio
 
 `COMPLETE.json` is written last and contains the SHA-256 of the exact manifest bytes. Its absence means the package is incomplete. The manifest does not contain secrets, tokens, API keys, or absolute/device-specific paths.
 
+The Android folder copy also defers the marker until all other files and
+directories have finished copying, regardless of listing order. A failed copy
+can leave a partial folder. Retry into a new empty folder. A marker alone does
+not establish integrity because writing the marker itself can be interrupted.
+Publication and restore still verify the manifest and file checksums.
+If Android renames the retry folder, the confirmation shows its actual display
+name when available. If the provider withholds the name, the confirmation
+reports success without guessing which folder was written.
+
 Before export completes, every registered original must exist and match the immutable Media byte count and SHA-256. Originals are copied without decode or recompression, then checked again in the staged package and in the user-selected destination. The neutral `.original` suffix prevents Android document providers from privacy-transforming EXIF-bearing images during integrity reads; `media.json` preserves the original extension, MIME type, filename, and metadata. A missing or corrupt original aborts export; no package is reported complete.
 
 ## Restore semantics
