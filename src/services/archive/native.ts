@@ -1,7 +1,7 @@
 import { requireOptionalNativeModule } from 'expo';
 import { CryptoDigestAlgorithm, digestStringAsync, randomUUID } from 'expo-crypto';
 import { Directory, File, Paths } from 'expo-file-system';
-import type { ArchiveIO } from './portable';
+import { copyArchiveRoot, type ArchiveIO } from './portable';
 
 type NativeArchive = {
   verifyExternal(uri: string, expected: string, bytes: number): Promise<boolean>;
@@ -42,17 +42,17 @@ function native(): NativeArchive {
   if(!module) throw new Error('NATIVE_MEDIA_UNAVAILABLE: rebuild the Android development client.');
   return module;
 }
-async function copyDirectory(source: Directory, destination: Directory): Promise<void> {
-  for(const entry of source.list()) {
-    if(entry instanceof Directory) await copyDirectory(entry,destination.createDirectory(entry.name));
-    else {
-      const ext=entry.name.split('.').pop()?.toLowerCase();
-      const mime=ext==='json'?'application/json':ext==='html'?'text/html':ext==='txt'?'text/plain':ext==='geojson'?'application/geo+json':ext==='jpg'||ext==='jpeg'?'image/jpeg':ext==='png'?'image/png':'application/octet-stream';
-      const target=destination.createFile(entry.name,mime);
-      const copied=await native().copyExternal(entry.uri,target.uri);
-      if(copied!==entry.size) throw new Error(`Export copy size mismatch: ${entry.name}`);
-    }
+async function copyEntry(entry: Directory | File, destination: Directory): Promise<void> {
+  if (entry instanceof Directory) {
+    const child = destination.createDirectory(entry.name);
+    for (const item of entry.list()) await copyEntry(item, child);
+    return;
   }
+  const ext=entry.name.split('.').pop()?.toLowerCase();
+  const mime=ext==='json'?'application/json':ext==='html'?'text/html':ext==='txt'?'text/plain':ext==='geojson'?'application/geo+json':ext==='jpg'||ext==='jpeg'?'image/jpeg':ext==='png'?'image/png':'application/octet-stream';
+  const target=destination.createFile(entry.name,mime);
+  const copied=await native().copyExternal(entry.uri,target.uri);
+  if(copied!==entry.size) throw new Error(`Export copy size mismatch: ${entry.name}`);
 }
 
 export function nativeArchiveIO(): ArchiveIO {
@@ -70,7 +70,10 @@ export function nativeArchiveIO(): ArchiveIO {
     writeText: async(root,path,contents)=>{ensureParent(root,path);const target=file(root,path);if(target.exists)target.delete();target.create({intermediates:true});target.write(contents);},
     readText: (root,path)=>archiveFile(root,path).text(),
     copyFromUri: async(source,root,path)=>{ensureParent(root,path);const target=file(root,path);if(target.exists)throw new Error(`Archive path already exists: ${path}`);await new File(source).copy(target);},
-    copyTree: async(source,destination)=>copyDirectory(directory(source),directory(destination)),
+    copyTree: async (source, destination) => {
+      const target = directory(destination);
+      await copyArchiveRoot(directory(source).list(), entry => copyEntry(entry, target));
+    },
     exists: async(root,path)=>{try{return archiveFile(root,path).exists;}catch{return false;}},
     size: async(root,path)=>archiveFile(root,path).size??-1,
     fileUri: (root,path)=>archiveFile(root,path).uri,

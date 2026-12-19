@@ -292,6 +292,19 @@ export async function createPortableExport(input: { database: LocalDatabase; vau
   } catch (error) { try { await input.io.removeRoot(input.stagingRoot); } catch { /* original export failure wins */ } throw error; }
 }
 
+// Directory listings have no publication order. Only create the destination
+// marker once each payload (including every nested directory) has finished.
+export async function copyArchiveRoot<T extends { name: string }>(
+  entries: readonly T[], copy: (entry: T) => Promise<void>,
+): Promise<void> {
+  const markers = entries.filter(entry => entry.name === 'COMPLETE.json');
+  if (markers.length !== 1) throw new Error('Expected one archive completion marker');
+  for (const entry of entries) {
+    if (entry.name !== 'COMPLETE.json') await copy(entry);
+  }
+  await copy(markers[0]);
+}
+
 export async function publishPortableExport(io: ArchiveIO, stagingRoot: string, destinationRoot: string): Promise<void> {
   await io.copyTree(stagingRoot, destinationRoot);
   const inspected = await readAndVerify(io, destinationRoot);
