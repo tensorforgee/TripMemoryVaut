@@ -11,6 +11,7 @@ import { MediaRepository } from '../../src/features/media/repository';
 import { ImportPipeline } from '../../src/services/import/pipeline';
 import { createPortableExport, inspectPortableRestore, publishPortableExport, restorePortableArchive } from '../../src/services/archive/portable';
 import { nativeArchiveIO } from '../../src/services/archive/native';
+import { makeLegacyFixture } from './legacy-archive';
 
 function check(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
 const checkpoint = () => new File(Paths.document, 'final-qa-checkpoint.json');
@@ -62,11 +63,20 @@ export async function runFinalNativeAudit() {
   check((await source.photoMemories.list(trip.id)).length === 0, 'Trash leaked pins');
   await source.trips.restoreTrip(trip.id);
   check((await source.photoMemories.list(trip.id)).length === 1, 'Trip restore lost pins');
+  const memory = await source.memories.save(trip.id, {
+    title: 'Synthetic memory', body: 'A shared photo', dates: null, dayId: day.id, stopId: null, mediaIds: [asset.id],
+  });
+  const tag = await source.tags.create('Synthetic tag');
+  await source.tags.setAttached({ kind: 'trip', id: trip.id }, tag.id, true);
+  await source.tags.setAttached({ kind: 'memory', id: memory }, tag.id, true);
   const io = nativeArchiveIO(), base = new Directory(Paths.document, `final-qa-${id}`);
   base.create();
   const stage = new Directory(base, 'stage').uri, archive = new Directory(base, 'archive').uri;
   const exported = await createPortableExport({ database: source.database, vaultId: vault.id, io, mediaFiles: files, stagingRoot: stage });
-  check(exported.manifest.format_version === 3 && exported.manifest.counts.photo_memory_pins === 2, 'Incorrect v3 manifest');
+  const { format_version, schema_version, counts } = exported.manifest;
+  check(format_version === 5 && schema_version === 15 && counts.photo_memory_pins === 2 &&
+    counts.memories === 1 && counts.memory_media === 1 && counts.tags === 1 &&
+    counts.trip_tags === 1 && counts.memory_tags === 1, 'Incorrect v5 manifest');
   await io.createRoot(archive); await publishPortableExport(io, stage, archive);
   const original = exported.manifest.files.find(f => f.kind === 'media-original'); check(original, 'Original missing');
   // Delete only this run's synthetic media after closing its isolated database.
@@ -75,7 +85,7 @@ export async function runFinalNativeAudit() {
   const destinationName = `final-qa-restored-${id}.sqlite`, destination = await openVaultDatabase(destinationName);
   await restorePortableArchive({ database: destination.database, currentVaultId: destination.vault.id, io, archiveRoot: archive, destinationMedia: files, newStagingId: randomUUID });
   await destination.close();
-  checkpoint().write(JSON.stringify({ destinationName, vaultId: vault.id, tripId: trip.id, pin, asset, archive }));
+  checkpoint().write(JSON.stringify({ destinationName, vaultId: vault.id, tripId: trip.id, pin, asset, archive, memory, tagId: tag.id }));
   await reopenFinalNativeAudit();
   const restored = await openVaultDatabase(destinationName);
   let refused = false;
@@ -87,35 +97,24 @@ export async function runFinalNativeAudit() {
   new File(io.fileUri(corrupt, original.path)).write('corrupted');
   refused = false; try { await inspectPortableRestore(io, corrupt); } catch { refused = true; }
   check(refused, 'Corrupted original accepted');
-  for (const version of [1, 2]) {
+  for (const version of [1, 2, 3, 4] as const) {
     const legacy = new Directory(base, `legacy-${version}`).uri;
-    await io.createRoot(legacy); await io.copyTree(archive, legacy);
-    const manifest = JSON.parse(await io.readText(legacy, 'manifest.json'));
-    manifest.format_version = version; manifest.schema_version = version === 1 ? 10 : 11;
-    delete manifest.counts.photo_memory_pins;
-    if (version === 1) delete manifest.counts.road_route_segments;
-    manifest.files = manifest.files.filter((f: { path: string }) =>
-      f.path !== 'data/photo-memory-pins.json' && (version !== 1 || f.path !== 'data/road-route-segments.json'));
-    for (const entry of manifest.files) {
-      if (entry.kind !== 'data') continue;
-      const data = JSON.parse(await io.readText(legacy, entry.path)); data.format_version = version;
-      const text = JSON.stringify(data) + '\n';
-      await io.writeText(legacy, entry.path, text);
-      entry.bytes = await io.size(legacy, entry.path); entry.sha256 = await io.sha256Text(text);
-    }
-    const text = JSON.stringify(manifest) + '\n';
-    await io.writeText(legacy, 'manifest.json', text);
-    await io.writeText(legacy, 'COMPLETE.json', JSON.stringify({ manifest_sha256: await io.sha256Text(text) }));
+    await makeLegacyFixture(io, archive, legacy, version);
     const name = `final-qa-v${version}-${id}.sqlite`, target = await openVaultDatabase(name);
     await restorePortableArchive({ database: target.database, currentVaultId: target.vault.id, io, archiveRoot: legacy, destinationMedia: files, newStagingId: randomUUID });
     await target.close();
     const reopened = await openVaultDatabase(name);
-    check((await reopened.photoMemories.list(trip.id)).length === 0, 'Legacy restore invented pins');
+    const pins = await reopened.photoMemories.list(trip.id);
+    check(version < 3 ? pins.length === 0 : pins.length === 1 && pins[0].id === pin, 'Legacy pin mismatch');
+    const memories = await reopened.memories.list(trip.id);
+    check(version < 4 ? memories.length === 0 : memories.length === 1 &&
+      memories[0].id === memory && memories[0].mediaIds[0] === asset.id, 'Legacy memory mismatch');
+    check((await reopened.tags.list()).length === 0, 'Legacy restore invented tags');
     check((await reopened.trips.getTripById(trip.id))?.dates.certainty === 'unknown', 'Legacy restore changed history');
     await reopened.close();
   }
   photo.delete();
-  console.log('FINAL_QA native schema11-to12 and rollback; trip CRUD; stay; import; pin CRUD; v1/v2/v3 restore; corruption/nonempty rejection passed');
+  console.log('FINAL_QA schema 11 to 15, rollback, import, pins, memories, tags, v1–v5 restore and rejection checks passed');
 }
 
 export async function reopenFinalNativeAudit() {
@@ -124,6 +123,13 @@ export async function reopenFinalNativeAudit() {
   const restored = await openVaultDatabase(saved.destinationName);
   try {
     check(restored.vault.id === saved.vaultId, 'Vault identity changed');
+    const memories = await restored.memories.list(saved.tripId);
+    check(memories.length === 1 && memories[0].id === saved.memory && memories[0].body === 'A shared photo' &&
+      memories[0].dates === null && memories[0].mediaIds[0] === saved.asset.id, 'Written memory changed');
+    for (const target of [{ kind: 'trip', id: saved.tripId }, { kind: 'memory', id: saved.memory }] as const) {
+      const tags = await restored.tags.forTarget(target);
+      check(tags.length === 1 && tags[0].id === saved.tagId, 'Tag membership changed');
+    }
     check((await restored.trips.getTripById(saved.tripId))?.dates.certainty === 'unknown', 'Trip history changed');
     const pins = await restored.photoMemories.list(saved.tripId);
     check(pins.length === 1 && pins[0].id === saved.pin && pins[0].longitude === 77.5 && pins[0].latitude === 31.5, 'Pin reference/coordinates changed');

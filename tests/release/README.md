@@ -12,8 +12,17 @@ pnpm exec tsc --noEmit -p tests/release/tsconfig.native.json
 
 The native audit is deliberately separate from the production app. It creates
 only uniquely named synthetic databases and media, exercises migration rollback,
-imports a generated PNG, edits/removes pins, and restores v1/v2/v3 archives into
-empty disposable databases. It never resets a vault.
+imports a generated PNG, edits/removes pins, and restores a v5 archive into an
+empty disposable database. Reopening checks a written memory, its original
+photo and both trip and memory tag memberships. Run the suite before reopening
+after an upgrade because old checkpoints lack these IDs.
+
+The suite also creates synthetic v1–v4 reader fixtures from the v5 export. It
+omits newer entities and rebuilds envelope versions, sizes and checksums.
+These fixtures exercise restore compatibility. They do not reproduce historical
+HTML journals or replace testing archives from real older builds. The host
+regression in `tests/step12/archive.test.mjs` exercises the same fixture writer
+against SQLite without requiring an emulator.
 
 ```powershell
 $env:NODE_ENV = 'production'

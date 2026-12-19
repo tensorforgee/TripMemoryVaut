@@ -10,6 +10,7 @@ import { createPortableExport, inspectPortableRestore, publishPortableExport, re
 import { mediaPath } from '../../.expo/step1-tests/core/media/files.js';
 import { OrsCredentialStore } from '../../.expo/step1-tests/features/routing-credentials/credential-store.js';
 import { PhotoMemoryRepository } from '../../.expo/step1-tests/features/map/photo-memory-repository.js';
+import { makeLegacyFixture } from '../release/legacy-archive.ts';
 
 class NodeIO {
   async createRoot(root){await mkdir(root,{recursive:false});}
@@ -69,6 +70,42 @@ async function exported(t){const f=await fixture(t);const io=new NodeIO();const 
 function stripTags(m){ for(const key of ['tags','trip_tags','memory_tags'])delete m.counts[key];m.files=m.files.filter(f=>!['data/tags.json','data/trip-tags.json','data/memory-tags.json'].includes(f.path)); }
 async function rewriteManifest(io,root,mutate){const manifest=JSON.parse(await io.readText(root,'manifest.json'));mutate(manifest);const text=JSON.stringify(manifest,null,2)+'\n';await io.writeText(root,'manifest.json',text);await io.writeText(root,'COMPLETE.json',JSON.stringify({manifest_sha256:await io.sha256Text(text)},null,2)+'\n');}
 async function rewriteData(io,root,path,mutate){const value=JSON.parse(await io.readText(root,path));mutate(value);const text=JSON.stringify(value,null,2)+'\n';await io.writeText(root,path,text);await rewriteManifest(io,root,m=>{const file=m.files.find(x=>x.path===path);file.bytes=Buffer.byteLength(text);file.sha256=createHash('sha256').update(text).digest('hex');});}
+
+test('native audit fixtures restore only the entities supported by each archive version', async t => {
+  const { MemoryRepository } = await import('../../.expo/step1-tests/features/memories/repository.js');
+  const { TagRepository } = await import('../../.expo/step1-tests/features/tags/repository.js');
+  const f = await fixture(t), io = new NodeIO(), base = dirname(f.path);
+  const media = new MediaFiles(join(base, 'native-source')), ids = await seed(f, media);
+  const args = [f.database, f.vault.id, randomUUID];
+  const pin = await new PhotoMemoryRepository(...args).save(ids.trip, { mediaId: ids.media, coordinate: [0, 0], note: null });
+  const memory = await new MemoryRepository(...args).save(ids.trip, {
+    title: 'QA memory', body: 'Synthetic', dates: null, dayId: ids.day, stopId: null, mediaIds: [ids.media],
+  });
+  const tags = new TagRepository(...args), tag = await tags.create('Synthetic');
+  await tags.setAttached({ kind: 'trip', id: ids.trip }, tag.id, true);
+  await tags.setAttached({ kind: 'memory', id: memory }, tag.id, true);
+  const source = join(base, 'native-v5');
+  await createPortableExport({ database: f.database, vaultId: f.vault.id, io, mediaFiles: media, stagingRoot: source });
+  for (const version of [1, 2, 3, 4, 5]) {
+    const root = join(base, 'native-v' + version);
+    if (version < 5) await makeLegacyFixture(io, source, root, version);
+    const fresh = await fixture(t), dest = new MediaFiles(join(dirname(fresh.path), 'restored'));
+    await restorePortableArchive({ database: fresh.database, currentVaultId: fresh.vault.id, io, archiveRoot: root,
+      destinationMedia: dest, newStagingId: randomUUID });
+    const restored = [fresh.database, f.vault.id, randomUUID];
+    assert.deepEqual((await new PhotoMemoryRepository(...restored).list(ids.trip)).map(p => p.id), version >= 3 ? [pin] : []);
+    assert.deepEqual((await new MemoryRepository(...restored).list(ids.trip)).map(m => [m.id, m.mediaIds]),
+      version >= 4 ? [[memory, [ids.media]]] : []);
+    const restoredTags = new TagRepository(...restored);
+    assert.deepEqual((await restoredTags.list()).map(t => ({ ...t })), version === 5 ? [tag] : []);
+    if (version === 5) {
+      for (const target of [{ kind: 'trip', id: ids.trip }, { kind: 'memory', id: memory }]) {
+        assert.deepEqual((await restoredTags.forTarget(target)).map(t => t.id), [tag.id]);
+      }
+    }
+    assert.deepEqual(await readFile(dest.uri(ids.relative)), ids.bytes);
+  }
+});
 
 test('format v5 export is deterministic, structured, complete and excludes device/import state',async t=>{
   const x=await exported(t);const second=join(dirname(x.f.path),'stage-two');const again=await createPortableExport({database:x.f.database,vaultId:x.f.vault.id,io:x.io,mediaFiles:x.sourceMedia,stagingRoot:second,now:()=>stamp});
