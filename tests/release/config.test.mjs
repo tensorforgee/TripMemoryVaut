@@ -7,6 +7,22 @@ const require = createRequire(import.meta.url);
 const { addSigningConfiguration, addNativePaths, releaseManifest, annotateRemovedCameraPermission } = require('../../plugins/withAndroidRelease');
 const read = name => fs.readFileSync(new URL(`../../${name}`, import.meta.url), 'utf8');
 
+test('Android prebuild enforces the ImageDecoder API floor on fresh and repeated builds', async () => {
+  const config = require('../../plugins/withAndroidRelease')({});
+  const apply = async modResults => (await config.mods.android.gradleProperties({
+    ...config, modRequest: { platform: 'android', modName: 'gradleProperties' }, modResults,
+  })).modResults;
+  const minimum = { type: 'property', key: 'android.minSdkVersion', value: '28' };
+  const unrelated = { type: 'property', key: 'android.targetSdkVersion', value: '36' };
+  assert.deepEqual(await apply([]), [minimum]);
+  const updated = await apply([{ ...minimum, value: '24' }, unrelated, { ...minimum, value: '26' }]);
+  assert.deepEqual(updated, [unrelated, minimum]);
+  assert.deepEqual(await apply(updated), [unrelated, minimum]);
+  const verifier = read('scripts/verify-android-bundle.ps1');
+  assert.match(verifier, /GetAttribute\('minSdkVersion', \$ns\) -ne '28'/);
+  assert.match(verifier, /GetAttribute\('targetSdkVersion', \$ns\) -ne '36'/);
+});
+
 test('Settings does not label standalone releases as development when native build metadata is absent', () => {
   const screen = read('src/features/settings/SettingsScreen.tsx');
   assert.match(screen, /Constants\.nativeBuildVersion\?\?Constants\.expoConfig\?\.android\?\.versionCode\?\.toString\(\)/);

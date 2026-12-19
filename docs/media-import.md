@@ -17,9 +17,9 @@ PNG animation chunks, decoder success, encoded size (100 MiB) and dimensions
 explicitly. See the HEIC extension below for device limits. Motion/Live Photo
 archival is not supported.
 
-Android 9/API 28 or newer is currently required for import: ImageDecoder provides
-bounded sizing, orientation and sRGB conversion. Older Android versions receive
-an explicit error, never a false archival success. iOS TODO: implement the same
+Android 9/API 28 or newer is required for installation. ImageDecoder provides
+bounded sizing, orientation and sRGB conversion during import and preview
+regeneration. The native guard remains in place. iOS TODO: implement the same
 interface with ImageIO, scoped selection, durable publishing and equivalent device
 tests before enabling iOS. No broad library, camera or location permission is used.
 
