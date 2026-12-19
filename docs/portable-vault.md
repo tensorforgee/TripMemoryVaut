@@ -91,7 +91,14 @@ Format v1 restores only into a fresh vault. It does not merge, silently replace,
 
 Originals are copied to content-addressed app storage and reverified before one SQLite transaction imports the structured data. Import order follows dependencies: Vault, Trips, Places, TripDays, Stops, Media/original registrations, TripMedia, Companions and memberships, Chapters and memberships, Dreams and visits, then reconstruction history. Stable IDs are retained. Parent tombstones and Dream archive flags are temporarily neutralized only while dependency-safe inserts run, then restored to their exported values. A final foreign-key check runs before commit.
 
-If validation, media staging, or the database transaction fails, the current vault is unchanged. A process interruption can leave only unreferenced content-addressed bytes; a later restore trusts them only after a full byte-count and SHA-256 match. Temporary `.part` files are removed after success or handled failure. SQLite and files cannot form one atomic transaction, so verified originals are finalized before the single database commit.
+If validation, media staging, or the database transaction fails, the current vault is unchanged. A process interruption before commit can leave unreferenced originals. A later restore trusts them only after a full byte-count and SHA-256 match. Temporary `.part` files are removed after success or handled failure. SQLite and files cannot form one atomic transaction, so verified originals are finalized before the single database commit.
+
+If storage runs out during restore, keep the backup folder intact. Free up
+space on the device, select the same backup again and retry. Allow space
+for both the original photos and SQLite writes. Already published originals
+are checked for length and SHA-256 before reuse. A file interrupted during
+staging may still occupy space after a process kill. Such partial files
+cannot be used as verified originals.
 
 Only original files are restored. Display and thumbnail derivatives are intentionally omitted because they are reproducible; the existing media worker regenerates them without modifying originals.
 

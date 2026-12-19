@@ -500,6 +500,16 @@ export async function inspectPortableRestore(io: ArchiveIO, root: string): Promi
   return { manifest: verified.manifest, summary: { trips: verified.data.trips.length, places: verified.data.places.length, photos: verified.data.media.length, totalMediaBytes: verified.manifest.total_media_bytes }, token: await io.sha256Text(stableJson(verified.manifest)) };
 }
 
+function restoreStorageFull(error: unknown): boolean {
+  // Some SQLite drivers roll back automatically on SQLITE_FULL. A second
+  // rollback can fail, leaving the original failure first in an AggregateError.
+  if (error instanceof AggregateError) return restoreStorageFull(error.errors[0]);
+  if (!(error instanceof Error)) return false;
+  const { code, errcode } = error as Error & { code?: string; errcode?: number };
+  return code === 'ENOSPC' || code === 'SQLITE_FULL' || errcode === 13 ||
+    /\b(?:ENOSPC|SQLITE_FULL|no space left on device|database or disk is full)\b/i.test(error.message);
+}
+
 async function assertEmpty(connection: SqlConnection, currentVaultId: string): Promise<void> {
   const tables = names.filter(name => name !== 'vaults').map(name => entitySpecs[name].table).filter((value,index,array)=>array.indexOf(value)===index);
   for (const table of [...tables,'import_batches','import_items','local_media_files']) {
@@ -576,6 +586,9 @@ export async function restorePortableArchive(input: { database: LocalDatabase; c
     // Created originals are content-addressed, unreferenced, and safe if a process dies here.
     // They are reused only after a future restore verifies their full SHA-256 and byte count.
     void created;
+    if (restoreStorageFull(error)) {
+      throw new Error('Not enough storage to restore. Free up space on this device, then select the same backup and retry.', { cause: error });
+    }
     throw error;
   }
 }

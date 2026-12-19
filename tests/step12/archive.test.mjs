@@ -131,6 +131,74 @@ test('duplicate IDs and broken foreign keys are rejected during read-only valida
   await rewriteData(x.io,broken,'data/stops.json',value=>{value.records[0].place_id=randomUUID();});await assert.rejects(inspectPortableRestore(x.io,broken),/Broken reference/);
 });
 
+test('restore reports SQLite storage exhaustion, rolls back and retries without recopying', async t => {
+  const x = await exported(t), fresh = await fixture(t);
+  const destination = new MediaFiles(join(dirname(fresh.path), 'quota'));
+  const input = { database: fresh.database, currentVaultId: fresh.vault.id, io: x.io,
+    archiveRoot: x.staging, destinationMedia: destination, newStagingId: randomUUID };
+  const db = fresh.connection;
+  const { max_page_count: previous } = await db.getFirstAsync('PRAGMA max_page_count');
+  await db.execAsync(`CREATE TABLE qa_pressure(payload BLOB);
+    CREATE TRIGGER qa_fill AFTER INSERT ON trips BEGIN
+      INSERT INTO qa_pressure VALUES(zeroblob(1048576));
+    END;`);
+  const { page_count: limit } = await db.getFirstAsync('PRAGMA page_count');
+  await db.execAsync(`PRAGMA max_page_count=${limit}`);
+  try {
+    await assert.rejects(restorePortableArchive(input), error => {
+      assert.match(error.message, /free up space/i);
+      const cause = error.cause instanceof AggregateError ? error.cause.errors[0] : error.cause;
+      assert.equal(cause.errcode, 13); // SQLITE_FULL
+      return true;
+    });
+  } finally {
+    await db.execAsync(`PRAGMA max_page_count=${previous}; DROP TRIGGER qa_fill; DROP TABLE qa_pressure;`);
+  }
+  assert.equal((await db.getFirstAsync('SELECT id FROM vaults')).id, fresh.vault.id);
+  assert.equal((await db.getFirstAsync('SELECT count(*) n FROM trips')).n, 0);
+  assert.equal(await destination.verify(x.ids.relative, x.ids.hash, x.ids.bytes.length), true);
+  destination.failCopy = true;
+  await restorePortableArchive(input);
+  assert.equal((await db.getFirstAsync('SELECT sha256 FROM media')).sha256, x.ids.hash);
+  assert.deepEqual(await db.getAllAsync('PRAGMA foreign_key_check'), []);
+  assert.equal((await db.getFirstAsync('PRAGMA integrity_check')).integrity_check, 'ok');
+});
+
+test('storage exhaustion during staging removes the partial file and permits retry', async t => {
+  const x = await exported(t), fresh = await fixture(t);
+  const destination = new MediaFiles(join(dirname(fresh.path), 'partial'));
+  const input = { database: fresh.database, currentVaultId: fresh.vault.id, io: x.io,
+    archiveRoot: x.staging, destinationMedia: destination, newStagingId: randomUUID };
+  const copy = destination.copy.bind(destination);
+  destination.copy = async (_, path) => {
+    await mkdir(dirname(destination.uri(path)), { recursive: true });
+    await writeFile(destination.uri(path), x.ids.bytes.subarray(0, 3));
+    throw Object.assign(new Error('write failed'), { code: 'ENOSPC' });
+  };
+  await assert.rejects(restorePortableArchive(input), /free up space/i);
+  assert.equal(destination.removed.length, 1);
+  assert.equal(await destination.exists(destination.removed[0]), false);
+  assert.equal(await destination.exists(x.ids.relative), false);
+  assert.equal((await fresh.connection.getFirstAsync('SELECT id FROM vaults')).id, fresh.vault.id);
+  destination.copy = copy;
+  await restorePortableArchive(input);
+  assert.equal(await destination.verify(x.ids.relative, x.ids.hash, x.ids.bytes.length), true);
+});
+
+test('restore distinguishes wrapped full storage from unrelated write errors', async t => {
+  const x = await exported(t), fresh = await fixture(t);
+  const destination = new MediaFiles(join(dirname(fresh.path), 'wrapped'));
+  const input = { database: fresh.database, currentVaultId: fresh.vault.id, io: x.io,
+    archiveRoot: x.staging, destinationMedia: destination, newStagingId: randomUUID };
+  const full = new AggregateError([new Error('SQLITE_FULL'), new Error('no transaction is active')]);
+  destination.copy = async () => { throw full; };
+  await assert.rejects(restorePortableArchive(input), error => error.cause === full && /free up space/i.test(error.message));
+
+  const denied = new Error('Permission denied');
+  destination.copy = async () => { throw denied; };
+  await assert.rejects(restorePortableArchive(input), error => error === denied);
+});
+
 test('failed/interrupted restore and nonempty-vault rejection leave existing data unchanged',async t=>{
   const x=await exported(t);const fresh=await fixture(t);const destination=new MediaFiles(join(dirname(fresh.path),'interrupt'));destination.failCopy=true;
   await assert.rejects(restorePortableArchive({database:fresh.database,currentVaultId:fresh.vault.id,io:x.io,archiveRoot:x.staging,destinationMedia:destination,newStagingId:randomUUID}),/INTERRUPTED/);
