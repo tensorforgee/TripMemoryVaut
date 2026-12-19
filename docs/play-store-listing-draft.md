@@ -35,9 +35,8 @@ Export a portable copy with original media, structured data and a readable
 journal. Restore a supported archive into an empty vault. Exports can contain
 location metadata and personal memories and are not encrypted by the app.
 
-Android 9 or later is recommended and required for photo import and preview
-regeneration in this build. Although Android 7–8.1 installation is allowed,
-those photo functions are unavailable and older versions are unverified.
+Requires Android 9 or later. HEIC and HEIF still photos require a compatible
+device decoder.
 
 There is no automatic cloud backup or sync. Keep a verified export outside your
 phone before uninstalling or replacing your device.

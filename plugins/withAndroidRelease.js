@@ -1,6 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { withAndroidManifest, withAppBuildGradle, withProjectBuildGradle, withDangerousMod } = require('expo/config-plugins');
+const { withAndroidManifest, withAppBuildGradle, withProjectBuildGradle, withDangerousMod, withGradleProperties } = require('expo/config-plugins');
 
 const signingLine = 'apply from: new File(rootDir, "../scripts/android-release.gradle")';
 const nativeLine = 'apply from: new File(rootDir, "../scripts/android-native-paths.gradle")';
@@ -38,6 +38,13 @@ const releaseManifest = `<manifest xmlns:android="http://schemas.android.com/apk
 `;
 
 module.exports = function withAndroidRelease(config) {
+  // Import and preview regeneration both use ImageDecoder (Android 9).
+  config = withGradleProperties(config, mod => {
+    const key = 'android.minSdkVersion';
+    mod.modResults = mod.modResults.filter(entry => entry.type !== 'property' || entry.key !== key);
+    mod.modResults.push({ type: 'property', key, value: '28' });
+    return mod;
+  });
   config = withAndroidManifest(config, mod => {
     mod.modResults = annotateRemovedCameraPermission(mod.modResults);
     return mod;

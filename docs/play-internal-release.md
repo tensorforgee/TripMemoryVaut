@@ -38,7 +38,11 @@ These match the prior distribution audit. The only change from that audit's
 packaging rebuild was warranted. Rebuild/reverify if executable configuration,
 code, bundled environment, SDK baseline or version changes.
 
-## minSdk 24 versus 28
+## Historical minSdk decision for the October artifact
+
+**Superseded for new builds.** Follow the [current installation and test
+requirements](android-distribution-compatibility.md#current-source). The old
+artifact and hashes in this report predate the API 28 floor.
 
 **Recommend API 28 / Android 9 as the eventual supported Play baseline.**
 The native `ArchiveMediaModule.kt` explicitly requires API 28 for ImageDecoder.

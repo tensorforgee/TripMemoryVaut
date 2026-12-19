@@ -27,7 +27,7 @@ if ($root.GetAttribute('package') -ne $config.android.package -or
     $root.GetAttribute('versionCode', $ns) -ne [string]$config.android.versionCode -or
     $root.GetAttribute('versionName', $ns) -ne $config.version) { throw 'Unexpected application ID or version.' }
 $sdk = $root.SelectSingleNode('uses-sdk')
-if ($sdk.GetAttribute('minSdkVersion', $ns) -ne '24' -or $sdk.GetAttribute('targetSdkVersion', $ns) -ne '36') { throw 'Unexpected SDK compatibility change.' }
+if ($sdk.GetAttribute('minSdkVersion', $ns) -ne '28' -or $sdk.GetAttribute('targetSdkVersion', $ns) -ne '36') { throw 'Expected minSdk 28 and targetSdk 36.' }
 $app = $root.SelectSingleNode('application')
 if ($app.GetAttribute('debuggable', $ns) -eq 'true' -or
     $app.GetAttribute('testOnly', $ns) -eq 'true' -or
@@ -37,7 +37,7 @@ $permissions = @($root.SelectNodes('uses-permission | uses-permission-sdk-23') |
 $expectedPermissions = @('android.permission.ACCESS_NETWORK_STATE', 'android.permission.INTERNET', "$($config.android.package).DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
 if (Compare-Object $expectedPermissions $permissions) { throw 'Unexpected release permissions.' }
 if (($app.SelectNodes('activity | activity-alias') | ForEach-Object { $_.GetAttribute('name', $ns) }) -match 'expo.modules.dev(launcher|menu)') { throw 'Development activity in release.' }
-"Bundle identity: $($config.android.package), version $($config.version) ($($config.android.versionCode)); minSdk 24 / targetSdk 36"
+"Bundle identity: $($config.android.package), version $($config.version) ($($config.android.versionCode)); minSdk 28 / targetSdk 36"
 "Release permissions: $($permissions -join ', ')"
 $bundleConfig = & java -jar $Bundletool dump config "--bundle=$bundlePath"
 if ($LASTEXITCODE -ne 0 -or ($bundleConfig -join "`n") -notmatch 'PAGE_ALIGNMENT_16K') { throw 'Bundle does not request 16 KiB ZIP alignment.' }

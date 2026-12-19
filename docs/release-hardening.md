@@ -1,5 +1,8 @@
 # Android release hardening
 
+**Current SDK policy.** New builds require [Android 9 / API 28](android-distribution-compatibility.md#current-source).
+The API 24 examples and verification records below describe older artifacts.
+
 **4 October 2026 / Trip Map V2:** the optional HTTPS basemap now requires INTERNET
 in release. The tracked prebuild overlay retains it, and the artifact verifier
 expects it alongside ACCESS_NETWORK_STATE and the signature receiver permission.

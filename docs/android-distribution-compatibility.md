@@ -1,4 +1,26 @@
-# Android distribution compatibility — 21 October 2026
+# Android distribution compatibility
+
+## Current source
+
+Android 9 (API 28) is the minimum for installation. The target remains API 36.
+Photo import and preview regeneration use [ImageDecoder](https://developer.android.com/reference/android/graphics/ImageDecoder)
+for JPEG, PNG and supported HEIC/HEIF stills. An API 24–27 device could previously
+install the app but could not decode even a JPEG. Existing installs on those
+versions cannot update to this build. Keep the old app installed until a
+portable export has been verified on a supported device.
+
+The Expo plugin writes `android.minSdkVersion` in generated Gradle properties.
+Regenerate Android with `pnpm exec expo prebuild --platform android --no-install`
+before building. Run `node --test tests/release/config.test.mjs` and check the
+actual bundle with `scripts/verify-android-bundle.ps1`. The verifier independently
+requires min 28 and target 36. An older bundle will fail that check.
+
+Before distribution, verify installation rejection on API 27 and exercise import,
+preview regeneration, v5 restore and offline reopen on API 28 and current Android.
+HEIC support still depends on the device decoder. The older results below do
+not certify a new bundle.
+
+## Historical evidence — 21 October 2026
 
 **PASS — ANDROID COMPATIBILITY VERIFIED**
 

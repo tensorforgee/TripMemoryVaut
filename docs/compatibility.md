@@ -1,5 +1,8 @@
 # Step 0 compatibility record
 
+For current Android requirements see [distribution compatibility](android-distribution-compatibility.md#current-source).
+The table below records the original Step 0 toolchain.
+
 Detected on Windows, 26 September 2026. `architecture.md` is authoritative.
 This step implements only the requested project foundation, SQLite smoke test,
 and MapLibre screen. The architecture's broader media feasibility spike is deferred.
