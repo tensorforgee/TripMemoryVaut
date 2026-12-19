@@ -95,6 +95,20 @@ If validation, media staging, or the database transaction fails, the current vau
 
 Only original files are restored. Display and thumbnail derivatives are intentionally omitted because they are reproducible; the existing media worker regenerates them without modifying originals.
 
+## Confirming a restore
+
+The Android restore screen remembers the SHA-256 of the manifest it inspected.
+Confirmation reopens the selected folder and checks that digest before staging
+media or writing to SQLite. A replacement export, even from the same vault with
+the same counts, requires a new preview. Picking a folder clears the old selection.
+
+Each entity file is checked again against the manifest using the exact text
+parsed by the app. This covers a document provider changing its response
+between verification and reading. Originals are checked after staging. A retry
+can reuse a previously published original only when its size and digest match.
+These checks detect changes and corruption. They do not authenticate the author
+of a backup. Only restore archives from a source you trust.
+
 ## Untrusted archive protections
 
 Restore rejects unsupported format/schema versions, malformed or oversized JSON, excessive declared size, missing required files, checksum/size mismatches, unsafe absolute or `..` paths, backslashes, duplicate paths or IDs, media filename collisions, invalid DateSpecs, cross-vault/broken references, inconsistent Trip/section/Stop photo context, duplicate active relationships/order positions, and unexpected original-media entries. Files are never extracted from an archive: only validated relative paths inside the selected package and app-owned media roots are used.

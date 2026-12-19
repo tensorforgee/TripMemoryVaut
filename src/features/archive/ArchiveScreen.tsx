@@ -30,15 +30,26 @@ export default function ArchiveScreen() {
     catch(e){if(destination)try{await io.removeRoot(destination);}catch{/* keep original failure */}throw e;}
     finally{try{await io.removeRoot(stagingRoot);}catch{/* cache cleanup is best effort */}}
   });
-  const chooseRestore=()=>run(async()=>{const root=await pickRestorePackage();const inspection=await inspectPortableRestore(nativeArchiveIO(),root);setSelection({root,inspection});setNotice('Archive verified. Review the summary before restoring.');});
+  const chooseRestore=()=>run(async()=>{
+    setSelection(undefined);
+    const root=await pickRestorePackage();
+    const inspection=await inspectPortableRestore(nativeArchiveIO(),root);
+    setSelection({ root, inspection });
+    setNotice('Archive verified. Review the summary before restoring.');
+  });
   const confirmRestore=()=>{
     if(!selection)return;
     Alert.alert('Restore into this fresh vault?', 'Restore preserves the backup IDs and replaces only an empty vault. Existing archive data is never merged or overwritten.',[
       {text:'Cancel',style:'cancel'},
       {text:'Restore',style:'destructive',onPress:()=>{void run(async()=>{
         const current=await openVaultDatabase();
-        await restorePortableArchive({database:current.database,currentVaultId:current.vault.id,io:nativeArchiveIO(),archiveRoot:selection.root,destinationMedia:nativeMediaFiles(selection.inspection.manifest.vault.id),newStagingId:randomUUID});
-        resetMediaService(); await current.close(); await openVaultDatabase(); setSelection(undefined); router.replace('/');
+        setSelection(undefined);
+        await restorePortableArchive({
+          database: current.database, currentVaultId: current.vault.id, io: nativeArchiveIO(),
+          archiveRoot: selection.root, expectedToken: selection.inspection.token,
+          destinationMedia: nativeMediaFiles(selection.inspection.manifest.vault.id), newStagingId: randomUUID,
+        });
+        resetMediaService(); await current.close(); await openVaultDatabase(); router.replace('/');
       });}},
     ]);
   };

@@ -390,3 +390,78 @@ test('legacy v4 schema 14 restores HEIC data with empty tags',async t=>{
  await restorePortableArchive({database:fresh.database,currentVaultId:fresh.vault.id,io,archiveRoot:root,destinationMedia:dest,newStagingId:randomUUID});
  assert.equal((await fresh.connection.getFirstAsync('SELECT count(*) n FROM tags')).n,0);assert.deepEqual(await readFile(dest.uri(ids.relative)),ids.bytes);
 });
+
+test('restore refuses a different valid backup at the reviewed location before staging media', async t => {
+  const original = await exported(t), replacement = await exported(t);
+  const fresh = await fixture(t);
+  const destination = new MediaFiles(join(dirname(fresh.path), 'reviewed-vault'));
+  const { io, staging } = original;
+  const preview = await inspectPortableRestore(io, staging);
+  assert.notEqual(preview.manifest.vault.id, replacement.f.vault.id);
+  await cp(replacement.staging, staging, { recursive: true });
+  const input = {
+    database: fresh.database, currentVaultId: fresh.vault.id, io, archiveRoot: staging,
+    destinationMedia: destination, newStagingId: randomUUID, expectedToken: preview.token,
+  };
+  await assert.rejects(restorePortableArchive(input), /changed since review/);
+  assert.equal((await fresh.connection.getFirstAsync('SELECT id FROM vaults')).id, fresh.vault.id);
+  assert.equal((await fresh.connection.getFirstAsync('SELECT COUNT(*) AS total FROM trips')).total, 0);
+  assert.equal(await destination.exists(original.ids.relative), false);
+  assert.deepEqual(destination.removed, []);
+});
+
+test('restore rejects edited records even when the vault ID and summary are unchanged', async t => {
+  const x = await exported(t), fresh = await fixture(t);
+  const preview = await inspectPortableRestore(x.io, x.staging);
+  await rewriteData(x.io, x.staging, 'data/trips.json', doc => { doc.records[0].title = 'Changed'; });
+  const updated = await inspectPortableRestore(x.io, x.staging);
+  assert.deepEqual(updated.summary, preview.summary);
+  const input = {
+    database: fresh.database, currentVaultId: fresh.vault.id, io: x.io, archiveRoot: x.staging,
+    destinationMedia: new MediaFiles(join(dirname(fresh.path), 'retry')), newStagingId: randomUUID,
+  };
+  await assert.rejects(restorePortableArchive({ ...input, expectedToken: preview.token }), /changed since review/);
+  const restored = await restorePortableArchive({ ...input, expectedToken: updated.token });
+  assert.equal(restored.vaultId, x.f.vault.id);
+});
+
+test('inspection verifies the exact entity text it parses after provider verification', async t => {
+  const x = await exported(t);
+  const read = x.io.readText.bind(x.io);
+  x.io.readText = async (root, path) => {
+    const contents = await read(root, path);
+    return path === 'data/trips.json' ? contents.replace('College trip', 'Altered trip') : contents;
+  };
+  await assert.rejects(inspectPortableRestore(x.io, x.staging), /Checksum mismatch: data\/trips.json/);
+});
+
+test('interrupted restore verifies an already published original before retrying', async t => {
+  const x = await exported(t), fresh = await fixture(t);
+  const destination = new MediaFiles(join(dirname(fresh.path), 'resume'));
+  const preview = await inspectPortableRestore(x.io, x.staging);
+  const input = {
+    database: fresh.database, currentVaultId: fresh.vault.id, io: x.io, archiveRoot: x.staging,
+    destinationMedia: destination, newStagingId: randomUUID, expectedToken: preview.token,
+  };
+  const publish = destination.publish.bind(destination);
+  destination.publish = async (...args) => {
+    await publish(...args);
+    throw new Error('Interrupted after publication');
+  };
+  await assert.rejects(restorePortableArchive(input), /Interrupted after publication/);
+  assert.equal((await fresh.connection.getFirstAsync('SELECT id FROM vaults')).id, fresh.vault.id);
+  assert.equal(await destination.exists(x.ids.relative), true);
+  assert.equal(await destination.exists(destination.removed[0]), false);
+
+  // A same-length conflict must not be reused, overwritten, or attached to SQLite.
+  const path = destination.uri(x.ids.relative), conflict = Buffer.alloc(x.ids.bytes.length, 1);
+  await writeFile(path, conflict);
+  await assert.rejects(restorePortableArchive(input), /Existing original conflicts/);
+  assert.deepEqual(await readFile(path), conflict);
+  assert.equal((await fresh.connection.getFirstAsync('SELECT COUNT(*) AS total FROM media')).total, 0);
+
+  await writeFile(path, x.ids.bytes);
+  destination.failCopy = true;
+  await restorePortableArchive(input);
+  assert.equal((await fresh.connection.getFirstAsync('SELECT sha256 FROM media')).sha256, x.ids.hash);
+});
