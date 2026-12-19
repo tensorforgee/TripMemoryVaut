@@ -298,10 +298,10 @@ export async function publishPortableExport(io: ArchiveIO, stagingRoot: string, 
   if (!inspected.manifest.files.every(file => file.kind !== 'media-original' || hashPattern.test(file.sha256))) fail('Published archive verification failed');
 }
 
-type VerifiedArchive = { manifest: PortableManifest; data: Record<EntityName, Row[]> };
+type VerifiedArchive = { manifest: PortableManifest; data: Record<EntityName, Row[]>; token: string };
 function parseJson(text: string, label: string): unknown { try { return JSON.parse(text); } catch { fail(`${label} contains malformed JSON`); } }
 
-async function readAndVerify(io: ArchiveIO, root: string): Promise<VerifiedArchive> {
+async function readAndVerify(io: ArchiveIO, root: string, expectedToken?: string): Promise<VerifiedArchive> {
   if (!await io.exists(root, 'manifest.json') || !await io.exists(root, 'COMPLETE.json')) fail('Archive is incomplete: manifest.json or COMPLETE.json is missing');
   const manifestBytes=await io.size(root,'manifest.json'); const completionBytes=await io.size(root,'COMPLETE.json');
   if(manifestBytes<1||manifestBytes>MAX_JSON_BYTES||completionBytes<1||completionBytes>1024*1024)fail('Archive manifest or completion marker has an invalid size');
@@ -316,7 +316,11 @@ async function readAndVerify(io: ArchiveIO, root: string): Promise<VerifiedArchi
   if (!uuidPattern.test(String(object(raw.vault, 'manifest.vault').id))) fail('Manifest vault ID is invalid');
   if (!Array.isArray(raw.files)) fail('Manifest files list is missing');
   const completion = object(parseJson(await io.readText(root, 'COMPLETE.json'), 'COMPLETE.json'), 'COMPLETE.json');
-  if (completion.manifest_sha256 !== await io.sha256Text(manifestText)) fail('Manifest checksum mismatch');
+  const token = await io.sha256Text(manifestText);
+  if (completion.manifest_sha256 !== token) fail('Manifest checksum mismatch');
+  if (expectedToken !== undefined && token !== expectedToken) {
+    fail('The backup changed since review. Choose the folder again and review the updated backup.');
+  }
   const seen = new Set<string>(); let total = 0;
   const files: ArchiveFileEntry[] = raw.files.map((item, index) => {
     const row = object(item, `manifest.files[${index}]`); const path = safePath(row.path);
@@ -346,14 +350,19 @@ async function readAndVerify(io: ArchiveIO, root: string): Promise<VerifiedArchi
   for (const name of archiveNames) {
     const spec = entitySpecs[name]; const entry = files.find(file => file.path === spec.path)!;
     if (entry.bytes > MAX_JSON_BYTES) fail(`${spec.path} is too large`);
-    const envelope = object(parseJson(await io.readText(root, spec.path), spec.path), spec.path);
+    // A document provider can change between native verification and the read used for parsing.
+    const text = await io.readText(root, spec.path);
+    if (byteLength(text) !== entry.bytes || await io.sha256Text(text) !== entry.sha256) {
+      fail(`Checksum mismatch: ${spec.path}`);
+    }
+    const envelope = object(parseJson(text, spec.path), spec.path);
     if (envelope.entity !== name || envelope.format_version !== raw.format_version || !Array.isArray(envelope.records)) fail(`${spec.path} has an invalid envelope`);
     if (envelope.records.length > MAX_RECORDS) fail(`${spec.path} contains too many records`);
     data[name] = envelope.records.map((record, index) => object(record, `${spec.path}.records[${index}]`));
   }
   const manifest = raw as unknown as PortableManifest; manifest.files = files;
   validateData(manifest, data);
-  return { manifest, data };
+  return { manifest, data, token };
 }
 
 function ids(rows: Row[], label: string): Set<string> {
@@ -497,7 +506,7 @@ function validateData(manifest: PortableManifest, data: Record<EntityName, Row[]
 export type RestoreInspection = { manifest: PortableManifest; summary: { trips: number; places: number; photos: number; totalMediaBytes: number }; token: string };
 export async function inspectPortableRestore(io: ArchiveIO, root: string): Promise<RestoreInspection> {
   const verified = await readAndVerify(io, root);
-  return { manifest: verified.manifest, summary: { trips: verified.data.trips.length, places: verified.data.places.length, photos: verified.data.media.length, totalMediaBytes: verified.manifest.total_media_bytes }, token: await io.sha256Text(stableJson(verified.manifest)) };
+  return { manifest: verified.manifest, summary: { trips: verified.data.trips.length, places: verified.data.places.length, photos: verified.data.media.length, totalMediaBytes: verified.manifest.total_media_bytes }, token: verified.token };
 }
 
 async function assertEmpty(connection: SqlConnection, currentVaultId: string): Promise<void> {
@@ -514,8 +523,8 @@ async function insertRows(connection: SqlConnection, name: EntityName, rows: Row
 }
 function patched(row: Row, changes: Row): Row { return {...row,...changes}; }
 
-export async function restorePortableArchive(input: { database: LocalDatabase; currentVaultId: string; io: ArchiveIO; archiveRoot: string; destinationMedia: MediaFiles; newStagingId: () => string }): Promise<{ vaultId: string }> {
-  const verified=await readAndVerify(input.io,input.archiveRoot); const archiveId=verified.manifest.vault.id;
+export async function restorePortableArchive(input: { database: LocalDatabase; currentVaultId: string; io: ArchiveIO; archiveRoot: string; expectedToken?: string; destinationMedia: MediaFiles; newStagingId: () => string }): Promise<{ vaultId: string }> {
+  const verified=await readAndVerify(input.io, input.archiveRoot, input.expectedToken); const archiveId=verified.manifest.vault.id;
   await input.database.run(connection=>assertEmpty(connection,input.currentVaultId));
   const created: string[]=[]; const staging: string[]=[];
   try {
