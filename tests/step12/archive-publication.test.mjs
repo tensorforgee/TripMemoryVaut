@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { exportNotice } from '../../src/features/archive/export-notice.ts';
 import { copyArchiveRoot } from '../../.expo/step1-tests/services/archive/portable.js';
 
 const marker = { name: 'COMPLETE.json' };
@@ -29,5 +30,21 @@ test('an interrupted nested copy leaves no completion marker', async () => {
 test('reject a missing or ambiguous marker before creating destination files', async () => {
   for (const entries of [[manifest], [marker, manifest, { ...marker }]]) {
     await assert.rejects(copyArchiveRoot(entries, async () => assert.fail('unexpected copy')), /one archive completion marker/);
+  }
+});
+
+test('export notice reports the provider-assigned name after a retry', async () => {
+  const destination = 'content://provider/document/42';
+  const message = await exportNotice(destination, async uri => {
+    assert.equal(uri, destination);
+    return 'Trip-Memory-Vault (1)';
+  });
+  assert.equal(message, 'Export verified and saved as Trip-Memory-Vault (1).');
+});
+
+test('missing folder metadata cannot turn a verified export into an error', async () => {
+  for (const readName of [async () => null, async () => ' ', async () => { throw Error('offline'); }]) {
+    assert.equal(await exportNotice('content://provider/document/42', readName),
+      'Export verified and saved in the selected location.');
   }
 });

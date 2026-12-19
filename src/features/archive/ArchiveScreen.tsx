@@ -4,7 +4,8 @@ import { router, useFocusEffect } from 'expo-router';
 import { randomUUID } from 'expo-crypto';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { openVaultDatabase } from '../../core/database/open';
-import { nativeMediaFiles } from '../../core/media/native-adapter';
+import { exportNotice } from './export-notice';
+import { nativeMediaFiles, selectedFileName } from '../../core/media/native-adapter';
 import { Action, Problem, message, styles } from '../trips/ui';
 import { resetMediaService } from '../media/service';
 import { archiveOverview, createPortableExport, inspectPortableRestore, publishPortableExport, restorePortableArchive, type RestoreInspection } from '../../services/archive/portable';
@@ -26,9 +27,13 @@ export default function ArchiveScreen() {
     const vault=await openVaultDatabase(); const io=nativeArchiveIO(); const stagingRoot=newExportStagingRoot();
     const result=await createPortableExport({database:vault.database,vaultId:vault.vault.id,io,mediaFiles:nativeMediaFiles(vault.vault.id),stagingRoot});
     let destination: string|undefined;
-    try { destination=await pickExportDestination(result.packageName); await publishPortableExport(io,stagingRoot,destination); setNotice(`Export verified and saved as ${result.packageName}.`); }
+    try {
+      destination = await pickExportDestination(result.packageName);
+      await publishPortableExport(io, stagingRoot, destination);
+    }
     catch(e){if(destination)try{await io.removeRoot(destination);}catch{/* keep original failure */}throw e;}
     finally{try{await io.removeRoot(stagingRoot);}catch{/* cache cleanup is best effort */}}
+    setNotice(await exportNotice(destination, selectedFileName));
   });
   const chooseRestore=()=>run(async()=>{const root=await pickRestorePackage();const inspection=await inspectPortableRestore(nativeArchiveIO(),root);setSelection({root,inspection});setNotice('Archive verified. Review the summary before restoring.');});
   const confirmRestore=()=>{
